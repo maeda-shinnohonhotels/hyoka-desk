@@ -1069,8 +1069,11 @@ const EMP_TYPES = ['正社員', '契約社員', PART, ARBEIT];
 const BONUS_TYPES = { general: '一般', manager: '管理者', part: `${PART}・${ARBEIT}` };
 const bonusTypeOf = (e) => (isPart(e) ? 'part' : isMgr(e) ? 'manager' : 'general');
 // The group has three companies (法人). Facilities not listed here belong to (株)新日本ホテルズ.
-const COMPANIES = [['snh', '(株)新日本ホテルズ'], ['kma', '(株)K.M.A SPA&RESORTS'], ['spg', 'スパーグリネス(有)']];
-const companyOfFac = (id) => { const n = facName(id); return n.includes('アコンカグア') ? 'kma' : /グリネス/.test(n) ? 'spg' : 'snh'; };
+const COMPANIES = [['snh', '(株)新日本ホテルズ'], ['kma', '(株)K.M.A SPA&RESORTS'], ['spg', 'スパーグリネス(有)'], ['tkn', '(株)大観荘']];
+const companyOfFac = (id) => {
+  const n = facName(id);
+  return n.includes('アコンカグア') ? 'kma' : /グリネス/.test(n) ? 'spg' : n.includes('大観荘') ? 'tkn' : 'snh';
+};
 const companyName = (k) => COMPANIES.find(([c]) => c === k)?.[1] ?? '';
 VIEWS['hr-bonus'] = async () => {
   const rounds = await q(sb.from('bonus_rounds').select('*').order('eval_to', { ascending: false }));
