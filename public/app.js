@@ -1068,6 +1068,10 @@ const EMP_TYPES = ['正社員', '契約社員', PART, ARBEIT];
 // 賞与 and 賞与集計 split people into 一般 / 管理者（評価区分）/ パート.
 const BONUS_TYPES = { general: '一般', manager: '管理者', part: `${PART}・${ARBEIT}` };
 const bonusTypeOf = (e) => (isPart(e) ? 'part' : isMgr(e) ? 'manager' : 'general');
+// The group has three companies (法人). Facilities not listed here belong to (株)新日本ホテルズ.
+const COMPANIES = [['snh', '(株)新日本ホテルズ'], ['kma', '(株)K.M.A SPA&RESORTS'], ['spg', 'スパーグリネス(有)']];
+const companyOfFac = (id) => { const n = facName(id); return n.includes('アコンカグア') ? 'kma' : /グリネス/.test(n) ? 'spg' : 'snh'; };
+const companyName = (k) => COMPANIES.find(([c]) => c === k)?.[1] ?? '';
 VIEWS['hr-bonus'] = async () => {
   const rounds = await q(sb.from('bonus_rounds').select('*').order('eval_to', { ascending: false }));
   const rid = Number(sessionStorage.getItem('bround')) || rounds[0]?.id;
@@ -1271,7 +1275,7 @@ VIEWS['hr-bonus-sum'] = async () => {
   const TYPES = BONUS_TYPES, typeOf = bonusTypeOf;
   // 区分 and 施設 can each be any combination. null = everything ticked.
   const picked = (key) => { const v = sessionStorage.getItem(key); return v == null ? null : v.split(',').filter(Boolean); };
-  const typePick = picked('bstypes'), facs = picked('bsfacs')?.map(Number) ?? null;
+  const typePick = picked('bstypes'), facs = picked('bsfacs')?.map(Number) ?? null, cos = picked('bscos');
   // A choice saved before 管理者 was split off (e.g. "staff") is dropped.
   const types = typePick?.every((t) => TYPES[t]) ? typePick : null;
   const has = (sel, v) => !sel || sel.includes(v);
@@ -1280,7 +1284,7 @@ VIEWS['hr-bonus-sum'] = async () => {
   const count = (t) => valid.filter((r) => typeOf(empBy[r.employee_id]) === t).length;
   const inType = valid.filter((r) => has(types, typeOf(empBy[r.employee_id])));
   const list = inType.map((r) => ({ r, e: empBy[r.employee_id] }))
-    .filter(({ r, e }) => has(facs, e.facility_id) && (!kw || fullName(e).includes(kw)) && (!st || (st === 'todo' ? r.total == null : r.total != null)))
+    .filter(({ r, e }) => has(cos, companyOfFac(e.facility_id)) && has(facs, e.facility_id) && (!kw || fullName(e).includes(kw)) && (!st || (st === 'todo' ? r.total == null : r.total != null)))
     .sort((a, b) => facSort(a.e.facility_id) - facSort(b.e.facility_id) || a.e.last_name.localeCompare(b.e.last_name, 'ja'));
   const sum = (arr, k) => arr.reduce((t, x) => t + (x.r[k] ?? 0), 0);
   const stats = (arr) => {
@@ -1291,6 +1295,7 @@ VIEWS['hr-bonus-sum'] = async () => {
   };
   const all = stats(list);
   const byFac = S.facilities.map((f) => ({ f, s: stats(list.filter((x) => x.e.facility_id === f.id)) })).filter((x) => x.s.n);
+  const byCo = COMPANIES.map(([k, l]) => ({ l, s: stats(list.filter((x) => companyOfFac(x.e.facility_id) === k)) })).filter((x) => x.s.n);
   const byType = Object.entries(TYPES).map(([k, l]) => ({ l, s: stats(list.filter((x) => typeOf(x.e) === k)) })).filter((x) => x.s.n);
   const statCells = (s) => `<td class="num">${s.n}</td><td class="num">${yen(s.base)}</td><td class="num">${yen(s.bonus)}</td>
     ${addOn ? `<td class="num">${yen(s.add)}</td>` : ''}<td class="num"><b>${yen(s.total)}</b></td><td class="num">${yen(s.avg)}</td><td class="num">${s.months}</td><td class="num">${s.todo || ''}</td>`;
@@ -1299,17 +1304,20 @@ VIEWS['hr-bonus-sum'] = async () => {
   const chk = (name, v, label, on) => `<label class="chk"><input type="checkbox" name="${name}" value="${v}" ${on ? 'checked' : ''}>${esc(label)}</label>`;
   const facLabel = !facs || facs.length === S.facilities.length ? '全施設' : facs.length ? facs.map(facName).join('＋') : '（施設を選んでください）';
   const typeLabel = !types || types.length === Object.keys(TYPES).length ? '全区分' : types.length ? types.map((t) => TYPES[t]).join('＋') : '（区分を選んでください）';
+  const coLabel = !cos || cos.length === COMPANIES.length ? '' : cos.length ? cos.map(companyName).join('＋') : '（法人を選んでください）';
   const bothTypes = !types || types.length > 1;
+  const coCount = (k) => valid.filter((r) => has(types, typeOf(empBy[r.employee_id])) && companyOfFac(empBy[r.employee_id].facility_id) === k).length;
   render(`
     <div class="row"><h1 class="grow">賞与集計</h1>
       <select id="bround">${rounds.map((r) => `<option value="${r.id}" ${r.id === round.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>
       <button id="csv">CSV出力</button></div>
     <div class="panel picks">
       <div class="row"><b class="pick-h">区分</b>${Object.entries(TYPES).map(([k, l]) => chk('bt', k, `${l}（${count(k)}名）`, has(types, k))).join('')}</div>
+      <div class="row"><b class="pick-h">法人</b>${COMPANIES.map(([k, l]) => chk('bc', k, `${l}（${coCount(k)}名）`, has(cos, k))).join('')}</div>
       <div class="row"><b class="pick-h">施設</b>${S.facilities.map((f) => chk('bf', f.id, f.name, has(facs, f.id))).join('')}
         <button type="button" id="bfall">すべて選ぶ</button><button type="button" id="bfnone">すべて外す</button></div>
     </div>
-    <p class="muted">集計の対象：<b>${esc(typeLabel)}</b>　／　<b>${esc(facLabel)}</b>　／　評価期間 ${esc(round.eval_from ?? '')}～${esc(round.eval_to ?? '')}</p>
+    <p class="muted">集計の対象：<b>${esc(typeLabel)}</b>　／　${coLabel ? `<b>${esc(coLabel)}</b>　／　` : ''}<b>${esc(facLabel)}</b>　／　評価期間 ${esc(round.eval_from ?? '')}～${esc(round.eval_to ?? '')}</p>
     <div class="row filters">
       <input id="bskw" placeholder="氏名で検索" value="${esc(kw)}">
       <select id="bsstate">${optionsHTML([['', '支給額：すべて'], ['done', '確定'], ['todo', '未確定']], st)}</select>
@@ -1320,6 +1328,12 @@ VIEWS['hr-bonus-sum'] = async () => {
       ${all.todo ? card('未確定', `${all.todo}名`) : ''}
     </div>
     <p class="muted">支給額＝賞与${addOn ? '＋在籍加算' : '（この賞与は在籍加算なし）'}。係数が空欄で支給額が出ていない人は「未確定」として合計・平均に入れていません。</p>
+    <h2>法人別</h2>
+    <div class="panel scroll"><table>
+      <tr><th>法人</th>${statHead}</tr>
+      ${byCo.map(({ l, s }) => `<tr><td>${esc(l)}</td>${statCells(s)}</tr>`).join('')}
+      <tr style="font-weight:600"><td>${coLabel ? '合計' : 'グループ合計'}</td>${statCells(all)}</tr>
+    </table></div>
     <h2>区分別</h2>
     <div class="panel scroll"><table>
       <tr><th>区分</th>${statHead}</tr>
@@ -1328,10 +1342,10 @@ VIEWS['hr-bonus-sum'] = async () => {
     </table></div>
     <h2>施設別</h2>
     <div class="panel scroll"><table id="bsf">
-      <tr><th>施設</th><th class="num">人数</th><th class="num">基本給 合計</th><th class="num">賞与 合計</th>${addOn ? '<th class="num">在籍加算</th>' : ''}<th class="num">支給額 合計</th><th class="num">平均 支給額</th><th class="num">支給月数</th><th class="num">未確定</th></tr>
-      ${byFac.map(({ f, s }) => `<tr><td data-sort="${f.sort}">${esc(f.name)}</td><td class="num">${s.n}</td><td class="num">${yen(s.base)}</td><td class="num">${yen(s.bonus)}</td>
+      <tr><th>施設</th><th>法人</th><th class="num">人数</th><th class="num">基本給 合計</th><th class="num">賞与 合計</th>${addOn ? '<th class="num">在籍加算</th>' : ''}<th class="num">支給額 合計</th><th class="num">平均 支給額</th><th class="num">支給月数</th><th class="num">未確定</th></tr>
+      ${byFac.map(({ f, s }) => `<tr><td data-sort="${f.sort}">${esc(f.name)}</td><td>${esc(companyName(companyOfFac(f.id)))}</td><td class="num">${s.n}</td><td class="num">${yen(s.base)}</td><td class="num">${yen(s.bonus)}</td>
         ${addOn ? `<td class="num">${yen(s.add)}</td>` : ''}<td class="num"><b>${yen(s.total)}</b></td><td class="num">${yen(s.avg)}</td><td class="num">${s.months}</td><td class="num">${s.todo || ''}</td></tr>`).join('')}
-      <tr data-total style="font-weight:600"><td>合計</td><td class="num">${all.n}</td><td class="num">${yen(all.base)}</td><td class="num">${yen(all.bonus)}</td>
+      <tr data-total style="font-weight:600"><td>合計</td><td></td><td class="num">${all.n}</td><td class="num">${yen(all.base)}</td><td class="num">${yen(all.bonus)}</td>
         ${addOn ? `<td class="num">${yen(all.add)}</td>` : ''}<td class="num">${yen(all.total)}</td><td class="num">${yen(all.avg)}</td><td class="num">${all.months}</td><td class="num">${all.todo || ''}</td></tr>
     </table></div>
     <h2>個人別</h2>
@@ -1352,6 +1366,7 @@ VIEWS['hr-bonus-sum'] = async () => {
   };
   $$('input[name="bt"]').forEach((b) => (b.onchange = () => savePicks('bt', 'bstypes')));
   $$('input[name="bf"]').forEach((b) => (b.onchange = () => savePicks('bf', 'bsfacs')));
+  $$('input[name="bc"]').forEach((b) => (b.onchange = () => savePicks('bc', 'bscos')));
   $('#bfall').onclick = () => { sessionStorage.removeItem('bsfacs'); go('hr-bonus-sum'); };
   $('#bfnone').onclick = () => { sessionStorage.setItem('bsfacs', ''); go('hr-bonus-sum'); };
   // Keep the 合計 row at the bottom when the facility table is re-sorted.
@@ -1360,13 +1375,17 @@ VIEWS['hr-bonus-sum'] = async () => {
   $('#bsf').append(totalRow);
   $$('#bsf th').forEach((th) => th.addEventListener('click', () => $('#bsf').append(totalRow)));
   sortable($('#bsp'), `hr-bonus-sum:${bothTypes}:${addOn}`);
-  $('#csv').onclick = () => downloadCSV(`賞与集計_${round.name}_${typeLabel}_${facLabel}.csv`, [
+  $('#csv').onclick = () => downloadCSV(`賞与集計_${round.name}_${typeLabel}_${coLabel ? `${coLabel}_` : ''}${facLabel}.csv`, [
+    ['法人', '人数', '基本給合計', '賞与合計', ...(addOn ? ['在籍加算'] : []), '支給額合計', '平均支給額', '支給月数', '未確定'],
+    ...byCo.map(({ l, s }) => [l, s.n, s.base, s.bonus, ...(addOn ? [s.add] : []), s.total, s.avg, s.months, s.todo]),
+    [coLabel ? '合計' : 'グループ合計', all.n, all.base, all.bonus, ...(addOn ? [all.add] : []), all.total, all.avg, all.months, all.todo],
+    [],
     ['区分', '人数', '基本給合計', '賞与合計', ...(addOn ? ['在籍加算'] : []), '支給額合計', '平均支給額', '支給月数', '未確定'],
     ...byType.map(({ l, s }) => [l, s.n, s.base, s.bonus, ...(addOn ? [s.add] : []), s.total, s.avg, s.months, s.todo]),
     [],
-    ['施設', '人数', '基本給合計', '賞与合計', ...(addOn ? ['在籍加算'] : []), '支給額合計', '平均支給額', '支給月数', '未確定'],
-    ...byFac.map(({ f, s }) => [f.name, s.n, s.base, s.bonus, ...(addOn ? [s.add] : []), s.total, s.avg, s.months, s.todo]),
-    ['合計', all.n, all.base, all.bonus, ...(addOn ? [all.add] : []), all.total, all.avg, all.months, all.todo],
+    ['施設', '法人', '人数', '基本給合計', '賞与合計', ...(addOn ? ['在籍加算'] : []), '支給額合計', '平均支給額', '支給月数', '未確定'],
+    ...byFac.map(({ f, s }) => [f.name, companyName(companyOfFac(f.id)), s.n, s.base, s.bonus, ...(addOn ? [s.add] : []), s.total, s.avg, s.months, s.todo]),
+    ['合計', '', all.n, all.base, all.bonus, ...(addOn ? [all.add] : []), all.total, all.avg, all.months, all.todo],
     [],
     ['施設', '姓', '名', '区分', '基本給', ...BONUS_COEFS.map(([, l]) => l), '賞与', ...(addOn ? ['在籍加算'] : []), '支給額'],
     ...list.map(({ r, e }) => [facName(e.facility_id), e.last_name, e.first_name, TYPES[typeOf(e)], r.base_salary, ...BONUS_COEFS.map(([k]) => coefTxt(r[k])), r.bonus, ...(addOn ? [r.enroll_add] : []), r.total ?? '']),
