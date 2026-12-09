@@ -1088,6 +1088,19 @@ const companyOfFac = (id) => {
   return 'snh';
 };
 const companyName = (k) => COMPANIES.find(([c]) => c === k)?.[1] ?? '';
+// 賞与にかかる社会保険料の会社負担の予測（令和8年度の率）。生年月日と加入の情報がないので、
+// パート・アルバイト以外は加入、介護保険は含めない、とみなす。健康保険は協会けんぽの都道府県別（熊本・大分 10.08%、鹿児島 10.13%）の半分。
+const SHAHO_HEALTH = { snh: 5.04, kma: 5.04, spg: 5.04, tkn: 5.04, gjk: 5.065 };
+const SHAHO_ITEMS = [['health', '健康保険'], ['kosodate', '子ども・子育て支援金'], ['pension', '厚生年金'], ['kyoshutsu', '子ども・子育て拠出金'], ['koyo', '雇用保険']];
+const shahoOf = (total, e, co) => {
+  const z = Object.fromEntries(SHAHO_ITEMS.map(([k]) => [k, 0]));
+  if (!total || isPart(e)) return { ...z, sum: 0, insured: false };
+  const std = Math.floor(total / 1000) * 1000; // 標準賞与額（1,000円未満切り捨て）
+  const hStd = Math.min(std, 5730000), pStd = Math.min(std, 1500000); // 健保は年度573万円、厚生年金は1回150万円が上限
+  const v = { health: hStd * SHAHO_HEALTH[co] / 100, kosodate: hStd * 0.115 / 100, pension: pStd * 9.15 / 100, kyoshutsu: pStd * 0.36 / 100, koyo: total * 0.85 / 100 };
+  for (const k in v) v[k] = Math.round(v[k]);
+  return { ...v, sum: Object.values(v).reduce((a, b) => a + b, 0), insured: true };
+};
 VIEWS['hr-bonus'] = async () => {
   const rounds = await q(sb.from('bonus_rounds').select('*').order('eval_to', { ascending: false }));
   const rid = Number(sessionStorage.getItem('bround')) || rounds[0]?.id;
@@ -1306,9 +1319,15 @@ VIEWS['hr-bonus-sum'] = async () => {
   const stats = (arr) => {
     const done = arr.filter((x) => x.r.total != null);
     const base = sum(done, 'base_salary'), bonus = sum(done, 'bonus'), total = sum(done, 'total');
+    const sh = done.map((x) => shahoOf(x.r.total, x.e, companyOfFac(x.e.facility_id)));
+    const shaho = Object.fromEntries([...SHAHO_ITEMS.map(([k]) => k), 'sum'].map((k) => [k, sh.reduce((t, v) => t + v[k], 0)]));
+    shaho.n = sh.filter((v) => v.insured).length;
     return { n: arr.length, todo: arr.length - done.length, base, bonus, add: sum(done, 'enroll_add'), total,
-      avg: done.length ? Math.round(total / done.length) : 0, months: base ? (bonus / base).toFixed(2) : '0.00' };
+      avg: done.length ? Math.round(total / done.length) : 0, months: base ? (bonus / base).toFixed(2) : '0.00', shaho };
   };
+  const shHead = `<th class="num">対象人数</th>${SHAHO_ITEMS.map(([, l]) => `<th class="num">${l}</th>`).join('')}<th class="num">会社負担 合計</th><th class="num">支給額＋会社負担</th>`;
+  const shCells = (s) => `<td class="num">${s.shaho.n}</td>${SHAHO_ITEMS.map(([k]) => `<td class="num">${yen(s.shaho[k])}</td>`).join('')}<td class="num"><b>${yen(s.shaho.sum)}</b></td><td class="num">${yen(s.total + s.shaho.sum)}</td>`;
+  const shRow = (s) => [s.shaho.n, ...SHAHO_ITEMS.map(([k]) => s.shaho[k]), s.shaho.sum, s.total + s.shaho.sum];
   const all = stats(list);
   const byFac = S.facilities.map((f) => ({ f, s: stats(list.filter((x) => x.e.facility_id === f.id)) })).filter((x) => x.s.n);
   const byCo = COMPANIES.map(([k, l]) => ({ l, s: stats(list.filter((x) => companyOfFac(x.e.facility_id) === k)) })).filter((x) => x.s.n);
@@ -1341,6 +1360,7 @@ VIEWS['hr-bonus-sum'] = async () => {
     <div class="panel summary">
       ${card('支給額 合計', `${yen(all.total)}円`)}${card('平均 支給額', `${yen(all.avg)}円`)}${card('支給月数（賞与÷基本給）', `${all.months}ヶ月`)}
       ${card('基本給 合計', `${yen(all.base)}円`)}${addOn ? card('うち在籍加算', `${yen(all.add)}円`) : ''}
+      ${card('社会保険料 会社負担（予測）', `${yen(all.shaho.sum)}円`)}
       ${all.todo ? card('未確定', `${all.todo}名`) : ''}
     </div>
     <p class="muted">支給額＝賞与${addOn ? '＋在籍加算' : '（この賞与は在籍加算なし）'}。係数が空欄で支給額が出ていない人は「未確定」として合計・平均に入れていません。</p>
@@ -1349,6 +1369,19 @@ VIEWS['hr-bonus-sum'] = async () => {
       <tr><th>法人</th>${statHead}</tr>
       ${byCo.map(({ l, s }) => `<tr><td>${esc(l)}</td>${statCells(s)}</tr>`).join('')}
       <tr style="font-weight:600"><td>${coLabel ? '合計' : 'グループ合計'}</td>${statCells(all)}</tr>
+    </table></div>
+    <h2>社会保険料 会社負担の予測</h2>
+    <p class="muted">令和8年度の率で計算した目安です。生年月日と加入の情報がないため、パート・アルバイト以外は全員加入とみなし、介護保険は含めていません。
+      標準賞与額（支給額の1,000円未満切り捨て）に、健康保険の半分（協会けんぽ：熊本・大分 5.04%、雅叙苑観光は鹿児島 5.065%）、子ども・子育て支援金 0.115%、厚生年金 9.15%（1回150万円まで）、子ども・子育て拠出金 0.36% をかけ、雇用保険は支給額の 0.85% です。</p>
+    <div class="panel scroll"><table>
+      <tr><th>法人</th>${shHead}</tr>
+      ${byCo.map(({ l, s }) => `<tr><td>${esc(l)}</td>${shCells(s)}</tr>`).join('')}
+      <tr style="font-weight:600"><td>${coLabel ? '合計' : 'グループ合計'}</td>${shCells(all)}</tr>
+    </table></div>
+    <div class="panel scroll"><table>
+      <tr><th>施設</th>${shHead}</tr>
+      ${byFac.map(({ f, s }) => `<tr><td>${esc(f.name)}</td>${shCells(s)}</tr>`).join('')}
+      <tr style="font-weight:600"><td>合計</td>${shCells(all)}</tr>
     </table></div>
     <h2>区分別</h2>
     <div class="panel scroll"><table>
@@ -1405,6 +1438,11 @@ VIEWS['hr-bonus-sum'] = async () => {
     [],
     ['施設', '姓', '名', '区分', '基本給', ...BONUS_COEFS.map(([, l]) => l), '賞与', ...(addOn ? ['在籍加算'] : []), '支給額'],
     ...list.map(({ r, e }) => [facName(e.facility_id), e.last_name, e.first_name, TYPES[typeOf(e)], r.base_salary, ...BONUS_COEFS.map(([k]) => coefTxt(r[k])), r.bonus, ...(addOn ? [r.enroll_add] : []), r.total ?? '']),
+    [],
+    ['社会保険料 会社負担の予測（令和8年度の率・パート以外を加入とみなす・介護保険なし）'],
+    ['法人', '対象人数', ...SHAHO_ITEMS.map(([, l]) => l), '会社負担合計', '支給額＋会社負担'],
+    ...byCo.map(({ l, s }) => [l, ...shRow(s)]),
+    [coLabel ? '合計' : 'グループ合計', ...shRow(all)],
   ]);
 };
 
