@@ -202,6 +202,15 @@ function rubricHTML(track = 'general') {
 // ---------- boot / auth ----------
 async function boot() {
   // A fresh login (email link or password) starts on the default period and first screen, not on what was open before.
+  // Arriving from the 組織図 site (#sso=<one-time token>): sign in as the matching employee, then drop the token from the address bar.
+  const sso = location.hash.match(/^#sso=([A-Za-z0-9_-]+)$/);
+  if (sso) {
+    history.replaceState(null, '', location.pathname + location.search);
+    await sb.auth.signOut({ scope: 'local' });
+    const { error } = await sb.auth.verifyOtp({ token_hash: sso[1], type: 'email' });
+    if (error) { showLogin(); return toast('組織図からのログインができませんでした。もう一度、組織図の「評価デスク」ボタンを押してください。', true); }
+    sessionStorage.setItem('freshLogin', '1');
+  }
   const freshLogin = /access_token=/.test(location.hash) || sessionStorage.getItem('freshLogin');
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return showLogin();
