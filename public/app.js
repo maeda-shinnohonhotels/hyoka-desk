@@ -231,11 +231,8 @@ async function boot() {
   // Open on the period in progress; if none, the latest one that has started (skip periods still 準備中).
   await setPeriod(S.periods.find((p) => p.id === saved) ?? S.periods.find((p) => p.status !== 'closed' && p.status !== 'preparing')
     ?? S.periods.find((p) => p.status !== 'preparing') ?? S.periods[0]);
-  // 人事・取締役には組織図サイトへのボタン（組織図のログインは別。同じタブ名で開くので行き来してもタブが増えない）
-  const orgBtn = HR_ROLES.includes(S.me.role) ? '<button id="orgchart" title="組織図を別のタブで開きます（ログインは組織図のもの）">組織図</button>' : '';
-  $('#who').innerHTML = `${esc(fullName(S.me))}（${ROLE_LABEL[S.me.role]}） ${orgBtn}<button id="pwset">パスワード設定</button><button id="logout">ログアウト</button>`;
+  $('#who').innerHTML = `${esc(fullName(S.me))}（${ROLE_LABEL[S.me.role]}） <button id="pwset">パスワード設定</button><button id="logout">ログアウト</button>`;
   $('#pwset').onclick = () => go('password');
-  if ($('#orgchart')) $('#orgchart').onclick = () => { const w = window.open('https://shinnihon-org-chart.onrender.com/', 'orgchart'); if (w) w.focus(); };
   $('#logout').onclick = logout;
   buildNav();
 }
