@@ -350,6 +350,7 @@ function buildNav() {
   items.push(['results', '評価結果']);
   if (S.me.role !== 'staff') items.push(['evaluate', '部下の評価']);
   if (isHR()) items.push(['hr-progress', '進捗'], ['hr-list', '評価一覧'], ['hr-salary', '給与改定'], ['hr-raise', '昇給集計'], ['hr-bonus', '賞与'], ['hr-bonus-sum', '賞与集計'],['hr-staff', '社員・評価者'], ['hr-roles', '権限の申請'], ['hr-period', '期間・設定']);
+  if (isHR() && S.me.is_approver) items.push(['hr-accounts', 'アカウント管理']);
   $('#nav').innerHTML = items.map(([k, l]) => `<button data-v="${k}">${l}</button>`).join('');
   $$('#nav button').forEach((b) => (b.onclick = () => go(b.dataset.v)));
   if (isHR()) updateRoleBadge();
@@ -1599,6 +1600,77 @@ async function updateRoleBadge() {
   const b = $('#nav button[data-v="hr-roles"]');
   if (b) b.textContent = count ? `権限の申請（${count}）` : '権限の申請';
 }
+// アカウント管理: only the approver sees it; the manage-accounts Edge Function checks this again.
+VIEWS['hr-accounts'] = async () => {
+  if (!S.me.is_approver) return render('<p class="muted">アカウント管理は承認者だけが使えます。</p>');
+  const call = async (body) => {
+    const { data, error } = await sb.functions.invoke('manage-accounts', { body });
+    if (error) {
+      let msg = error.message;
+      try { msg = (await error.context.json()).error ?? msg; } catch {}
+      throw new Error(msg);
+    }
+    return data;
+  };
+  let users, emps;
+  try {
+    [{ users }, emps] = await Promise.all([call({ action: 'list' }), q(sb.from('employees').select('id, last_name, first_name, facility_id, role, active, user_id, employee_no'))]);
+  } catch (e) {
+    return render(`<h1>アカウント管理</h1><div class="panel">一覧を読めませんでした：${esc(e.message)}<p class="muted">関数 manage-accounts がまだ設置されていない場合も、このように表示されます。</p></div>`);
+  }
+  const empOf = Object.fromEntries(emps.filter((e) => e.user_id).map((e) => [e.user_id, e]));
+  const kw = sessionStorage.getItem('akw') ?? '';
+  const dt = (v) => (v ? new Date(v).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' }) : '');
+  const priv = (e) => !!e && PRIV_ROLES.includes(e.role);
+  const rows = users.map((u) => ({ u, e: empOf[u.user_id] }))
+    .filter(({ u, e }) => !kw || (u.email ?? '').includes(kw) || (e && (fullName(e).includes(kw) || (e.employee_no ?? '').includes(kw))))
+    .sort((a, b) => Number(priv(b.e)) - Number(priv(a.e)) || (a.e ? facSort(a.e.facility_id) : 99) - (b.e ? facSort(b.e.facility_id) : 99));
+  render(`
+    <h1>アカウント管理</h1>
+    <p class="muted">評価デスクにログインできる人の一覧です。この画面は承認者（${esc(fullName(S.me))}）だけに表示されます。パスワードの変更・ログインの停止・削除・メールの変更は、人事・取締役も含めて全員に行えます。</p>
+    <div class="row filters"><input id="akw" placeholder="氏名・社員番号・メールで検索" value="${esc(kw)}"><span class="muted">${rows.length} / ${users.length}件</span></div>
+    <div class="panel scroll"><table>
+      <tr><th>氏名</th><th>施設</th><th>権限</th><th>ログインID（メール）</th><th>最後のログイン</th><th>状態</th><th></th></tr>
+      ${rows.map(({ u, e }) => `<tr data-u="${esc(u.user_id)}">
+        <td>${e ? esc(fullName(e)) + (e.active ? '' : ' <span class="chip">退職</span>') : '<span class="muted">名簿にない</span>'}${u.user_id === S.me.user_id ? ' <span class="chip ok">自分</span>' : ''}</td>
+        <td>${e ? esc(facName(e.facility_id)) : ''}</td><td>${e ? esc(ROLE_LABEL[e.role] ?? '') : ''}</td>
+        <td>${esc(u.email ?? '')}</td><td>${dt(u.last_sign_in_at) || '<span class="muted">まだなし</span>'}</td>
+        <td>${u.stopped ? '<span class="chip">停止中</span>' : '<span class="chip ok">使用可</span>'}</td>
+        <td style="white-space:nowrap"><button class="apw">パスワード変更</button><button class="aem">メール変更</button>
+          ${u.user_id === S.me.user_id ? '' : `<button class="ast">${u.stopped ? '停止を解除' : '停止'}</button><button class="adel">削除</button>`}</td></tr>`).join('')}
+    </table></div>
+    <p class="muted">「停止」はログインを残したまま使えなくします（解除できます）。「削除」はログインを消し、名簿の社員はそのまま残ります（もう一度使うときは ID発行 か 権限の申請 から）。停止・削除の前に開いていた画面は、長くて1時間ほど使えることがあります。</p>`);
+  $('#akw').onchange = () => { sessionStorage.setItem('akw', $('#akw').value.trim()); go('hr-accounts'); };
+  const who = (b) => { const id = b.closest('tr').dataset.u; const r = rows.find((x) => x.u.user_id === id); return { id, name: r.e ? fullName(r.e) : r.u.email, u: r.u }; };
+  const run = async (b, body, done) => {
+    b.disabled = true;
+    try { await call(body); toast(done); go('hr-accounts'); } catch (e) { toast(e.message, true); b.disabled = false; }
+  };
+  $$('.apw').forEach((b) => (b.onclick = () => {
+    const w = who(b);
+    const pw = prompt(`${w.name} さんの新しいパスワード（10文字以上）`);
+    if (pw == null) return;
+    if (pw.length < 10) return toast('パスワードは10文字以上にしてください', true);
+    if (prompt('確認のため、もう一度入れてください') !== pw) return toast('2回入れたパスワードが違います', true);
+    run(b, { action: 'set_password', user_id: w.id, password: pw }, `${w.name} さんのパスワードを変更しました。安全な方法で本人に伝えてください`);
+  }));
+  $$('.aem').forEach((b) => (b.onclick = () => {
+    const w = who(b);
+    const em = prompt(`${w.name} さんのログイン用メールアドレス`, w.u.email ?? '');
+    if (em == null || em.trim() === (w.u.email ?? '')) return;
+    run(b, { action: 'set_email', user_id: w.id, email: em.trim() }, 'メールアドレスを変更しました');
+  }));
+  $$('.ast').forEach((b) => (b.onclick = () => {
+    const w = who(b), stop = !w.u.stopped;
+    if (!confirm(stop ? `${w.name} さんのログインを停止します。停止中はログインできません。` : `${w.name} さんのログインの停止を解除します。`)) return;
+    run(b, { action: 'stop', user_id: w.id, stop }, stop ? 'ログインを停止しました' : '停止を解除しました');
+  }));
+  $$('.adel').forEach((b) => (b.onclick = () => {
+    const w = who(b);
+    if (!confirm(`${w.name} さんのログインを削除します。元には戻せません（名簿の社員は残ります）。`)) return;
+    run(b, { action: 'delete', user_id: w.id }, 'ログインを削除しました');
+  }));
+};
 VIEWS['hr-roles'] = async (shown) => {
   const [emps, reqs] = await Promise.all([
     q(sb.from('employees').select('*').order('last_name')),
