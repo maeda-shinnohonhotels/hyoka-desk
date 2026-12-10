@@ -384,8 +384,8 @@ VIEWS.password = async () => {
         : `次からは、ログイン画面で社員番号（${esc(S.me.employee_no)}）とこのパスワードでログインできます。`}</p>
       <form id="pwf" style="display:flex;flex-direction:column;gap:8px">
         <input value="${esc(S.me.email ?? S.me.employee_no)}" autocomplete="username" readonly hidden>
-        <label class="field">新しいパスワード（10文字以上）<input id="np1" type="password" required minlength="10" autocomplete="new-password"></label>
-        <label class="field">確認のため、もう一度<input id="np2" type="password" required minlength="10" autocomplete="new-password"></label>
+        <label class="field">新しいパスワード（6文字以上）<input id="np1" type="password" required minlength="6" autocomplete="new-password"></label>
+        <label class="field">確認のため、もう一度<input id="np2" type="password" required minlength="6" autocomplete="new-password"></label>
         <div class="row"><button class="primary">保存</button><button type="button" id="pwback">戻る</button></div>
       </form>
     </div>`);
@@ -394,7 +394,7 @@ VIEWS.password = async () => {
     e.preventDefault();
     const p1 = $('#np1').value, p2 = $('#np2').value;
     if (p1 !== p2) return toast('2回入れたパスワードが違います', true);
-    if (p1.length < 10) return toast('パスワードは10文字以上にしてください', true);
+    if (p1.length < 6) return toast('パスワードは6文字以上にしてください', true);
     const { error } = await sb.auth.updateUser({ password: p1 });
     if (error) return toast(`保存できませんでした：${error.message}`, true);
     $('#np1').value = $('#np2').value = '';
@@ -1648,9 +1648,9 @@ VIEWS['hr-accounts'] = async () => {
   };
   $$('.apw').forEach((b) => (b.onclick = () => {
     const w = who(b);
-    const pw = prompt(`${w.name} さんの新しいパスワード（10文字以上）`);
+    const pw = prompt(`${w.name} さんの新しいパスワード（6文字以上）`);
     if (pw == null) return;
-    if (pw.length < 10) return toast('パスワードは10文字以上にしてください', true);
+    if (pw.length < 6) return toast('パスワードは6文字以上にしてください', true);
     if (prompt('確認のため、もう一度入れてください') !== pw) return toast('2回入れたパスワードが違います', true);
     run(b, { action: 'set_password', user_id: w.id, password: pw }, `${w.name} さんのパスワードを変更しました。安全な方法で本人に伝えてください`);
   }));

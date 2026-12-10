@@ -50,7 +50,7 @@ Deno.serve(async (req) => {
 
   if (body.action === 'set_password') {
     const pw = body.password ?? '';
-    if (pw.length < 10) return json({ error: 'パスワードは10文字以上にしてください。' }, 400);
+    if (pw.length < 6) return json({ error: 'パスワードは6文字以上にしてください。' }, 400);
     const { error } = await admin.auth.admin.updateUserById(uid, { password: pw });
     if (error) return json({ error: `変更できませんでした：${error.message}` }, 500);
     return json({ ok: true });
